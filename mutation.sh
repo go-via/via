@@ -1,22 +1,52 @@
 #!/usr/bin/env bash
 # PR mutation gate, run from the repo root: mutates the lines changed since
-# BASE in the root module and fails when the tests kill fewer of those mutants
-# than the floor. The floor is root's efficacy on the first full run
-# (2026-10-20); raise it by hand as tests improve, never lower it.
+# BASE (default origin/main) in the root module with gooze (https://gooze.dev)
+# and fails when the tests kill less than 80% of those mutants.
+#
+# With --gomutants it runs gomutants instead, against its own floor: root's
+# efficacy on the first full run (2026-10-20); raise it by hand as tests
+# improve, never lower it.
+#
 # internal/site (the docs site) and vtbrowser (a test harness) are left out:
 # ci.sh tests both, and mutating them bought noise, not confidence. They are
 # nested modules, so ./... already skips them.
 set -euo pipefail
 
 GO="${GO:-go}"
-floor=76
+floor=76     # gomutants: efficacy floor in percent
+threshold=80 # gooze: share of the changed lines' mutants the tests must kill
 
-if [ $# -ne 1 ]; then
-	echo "usage: mutation.sh BASE (the git ref the PR merges into, e.g. origin/main)" >&2
+tool=gooze
+if [ "${1:-}" = "--gomutants" ]; then
+	tool=gomutants
+	shift
+fi
+if [ $# -gt 1 ]; then
+	echo "usage: mutation.sh [--gomutants] [BASE] (the git ref the PR merges into, default origin/main)" >&2
 	exit 2
 fi
+base="${1:-origin/main}"
 out="$(mktemp -d /tmp/mutation.XXXXXX)"
 trap 'rm -rf "$out"' EXIT
+
+if [ "$tool" = gooze ]; then
+	# gooze needs a newer Go than setup-go's GOTOOLCHAIN=local may have; auto
+	# fetches it for the install only.
+	GOTOOLCHAIN=auto GOBIN="$out" $GO install gooze.dev/pkg/gooze@v1.8.0
+	# The same settings as gomutants below: 4 workers (a GitHub runner's CPUs)
+	# and -short. --arid leaves out mutants only a test of a log line, a
+	# timeout or a flag default could kill. Exit code 3: under the threshold.
+	rc=0
+	"$out/gooze" run --no-update-check -p 4 --test-flags -short --arid \
+		--diff "$base" --threshold-total "$threshold" ./... || rc=$?
+	if [ -n "${GITHUB_ACTIONS:-}" ]; then
+		"$out/gooze" report view --no-update-check -o .gooze-reports/run --format github || true
+	fi
+	if [ "$rc" -eq 3 ]; then
+		echo "under ${threshold}%: write a test that fails on each survivor above" >&2
+	fi
+	exit "$rc"
+fi
 json="$out/root.json"
 
 # Built, not go run: go run reports the tool's exit 10 (under the floor) as 1.
@@ -36,7 +66,7 @@ GOBIN="$out" $GO install github.com/gomutants/gomutants@v0.7.4-rc0
 # TestSources_holdNoDeadCode for why.
 export GOMUTANTS_TEST_SHORT=1
 flags=(--integration --cache=off --detect-equivalent --timeout-min 30s --workers 4
-	--changed-since "$1" --threshold-efficacy "$floor" -o "$json")
+	--changed-since "$base" --threshold-efficacy "$floor" -o "$json")
 if [ -n "${GITHUB_ACTIONS:-}" ]; then
 	flags+=(--annotations github)
 fi
