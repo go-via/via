@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # PR mutation gate, run from the repo root: mutates the lines changed since
-# BASE (default origin/main) in the root module with gooze (https://gooze.dev)
-# and fails when the tests kill less of those mutants than gooze.yaml's
-# threshold.diff (80%).
-#
-# With --gomutants it runs gomutants instead, against its own floor: root's
-# efficacy on the first full run (2026-10-20); raise it by hand as tests
-# improve, never lower it.
+# BASE (default origin/main) in the root module with gooze; the gate is in
+# gooze.yaml. --gomutants runs gomutants against its floor instead: root's
+# efficacy on the first full run (2026-10-20); raise it, never lower it.
 #
 # internal/site (the docs site) and vtbrowser (a test harness) are left out:
 # ci.sh tests both, and mutating them bought noise, not confidence. They are
@@ -14,7 +10,7 @@
 set -euo pipefail
 
 GO="${GO:-go}"
-floor=76 # gomutants: efficacy floor in percent; gooze's gate is in gooze.yaml
+floor=76
 
 tool=gooze
 if [ "${1:-}" = "--gomutants" ]; then
@@ -30,11 +26,9 @@ out="$(mktemp -d /tmp/mutation.XXXXXX)"
 trap 'rm -rf "$out"' EXIT
 
 if [ "$tool" = gooze ]; then
-	# gooze needs a newer Go than setup-go's GOTOOLCHAIN=local may have; auto
-	# fetches it for the install only.
+	# gooze needs a newer Go than GOTOOLCHAIN=local may have.
 	GOTOOLCHAIN=auto GOBIN="$out" $GO install gooze.dev/pkg/gooze@v1.8.0
-	# Workers, test flags and the gate are in gooze.yaml. Exit code 3: under
-	# the threshold.
+	# Exit code 3: under the threshold.
 	rc=0
 	"$out/gooze" run --no-update-check --diff "$base" ./... || rc=$?
 	if [ -n "${GITHUB_ACTIONS:-}" ]; then
