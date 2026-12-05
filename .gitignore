@@ -34,3 +34,7 @@ go.work.sum
 
 # Research clones (not part of the project)
 /.research/
+
+# gooze
+.gooze-reports/
+.gooze.log

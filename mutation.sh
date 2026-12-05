@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # PR mutation gate, run from the repo root: mutates the lines changed since
-# BASE in the root module and fails when the tests kill fewer of those mutants
-# than the floor. The floor is root's efficacy on the first full run
-# (2026-10-20); raise it by hand as tests improve, never lower it.
+# BASE (default origin/main) in the root module with gooze; the gate is in
+# gooze.yaml. --gomutants runs gomutants against its floor instead: root's
+# efficacy on the first full run (2026-10-20); raise it, never lower it.
+#
 # internal/site (the docs site) and vtbrowser (a test harness) are left out:
 # ci.sh tests both, and mutating them bought noise, not confidence. They are
 # nested modules, so ./... already skips them.
@@ -11,12 +12,33 @@ set -euo pipefail
 GO="${GO:-go}"
 floor=76
 
-if [ $# -ne 1 ]; then
-	echo "usage: mutation.sh BASE (the git ref the PR merges into, e.g. origin/main)" >&2
+tool=gooze
+if [ "${1:-}" = "--gomutants" ]; then
+	tool=gomutants
+	shift
+fi
+if [ $# -gt 1 ]; then
+	echo "usage: mutation.sh [--gomutants] [BASE] (the git ref the PR merges into, default origin/main)" >&2
 	exit 2
 fi
+base="${1:-origin/main}"
 out="$(mktemp -d /tmp/mutation.XXXXXX)"
 trap 'rm -rf "$out"' EXIT
+
+if [ "$tool" = gooze ]; then
+	# gooze needs a newer Go than GOTOOLCHAIN=local may have.
+	GOTOOLCHAIN=auto GOBIN="$out" $GO install gooze.dev/pkg/gooze@v1.8.0
+	# Exit code 3: under the threshold.
+	rc=0
+	"$out/gooze" run --no-update-check --diff "$base" ./... || rc=$?
+	if [ -n "${GITHUB_ACTIONS:-}" ]; then
+		"$out/gooze" report view --no-update-check -o .gooze-reports/run --format github || true
+	fi
+	if [ "$rc" -eq 3 ]; then
+		echo "under gooze.yaml's threshold: write a test that fails on each survivor above" >&2
+	fi
+	exit "$rc"
+fi
 json="$out/root.json"
 
 # Built, not go run: go run reports the tool's exit 10 (under the floor) as 1.
@@ -36,7 +58,7 @@ GOBIN="$out" $GO install github.com/gomutants/gomutants@v0.7.4-rc0
 # TestSources_holdNoDeadCode for why.
 export GOMUTANTS_TEST_SHORT=1
 flags=(--integration --cache=off --detect-equivalent --timeout-min 30s --workers 4
-	--changed-since "$1" --threshold-efficacy "$floor" -o "$json")
+	--changed-since "$base" --threshold-efficacy "$floor" -o "$json")
 if [ -n "${GITHUB_ACTIONS:-}" ]; then
 	flags+=(--annotations github)
 fi
