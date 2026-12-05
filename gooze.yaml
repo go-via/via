@@ -1,0 +1,17 @@
+# Mutation testing settings for gooze, read by ./mutation.sh, local runs and
+# editors alike. Keys left out keep their defaults.
+# Reference: https://gooze.dev/docs/config/
+
+run:
+  parallel: 4          # Mutation workers: a GitHub runner's CPUs.
+  test_flags: [-short] # Skips the deadcode lint, as GOMUTANTS_TEST_SHORT does.
+
+# Leave out mutants only a test of a log line, a timeout, a flag default or a
+# metric could kill.
+arid:
+  enabled: true
+
+# Quality gates; failing one, gooze exits with code 3.
+threshold:
+  diff:                # --diff runs, scored on the lines a change touches.
+    total: 80          # Share of those mutants the tests must kill.

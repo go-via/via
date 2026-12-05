@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # PR mutation gate, run from the repo root: mutates the lines changed since
 # BASE (default origin/main) in the root module with gooze (https://gooze.dev)
-# and fails when the tests kill less than 80% of those mutants.
+# and fails when the tests kill less of those mutants than gooze.yaml's
+# threshold.diff (80%).
 #
 # With --gomutants it runs gomutants instead, against its own floor: root's
 # efficacy on the first full run (2026-10-20); raise it by hand as tests
@@ -13,8 +14,7 @@
 set -euo pipefail
 
 GO="${GO:-go}"
-floor=76     # gomutants: efficacy floor in percent
-threshold=80 # gooze: share of the changed lines' mutants the tests must kill
+floor=76 # gomutants: efficacy floor in percent; gooze's gate is in gooze.yaml
 
 tool=gooze
 if [ "${1:-}" = "--gomutants" ]; then
@@ -33,17 +33,15 @@ if [ "$tool" = gooze ]; then
 	# gooze needs a newer Go than setup-go's GOTOOLCHAIN=local may have; auto
 	# fetches it for the install only.
 	GOTOOLCHAIN=auto GOBIN="$out" $GO install gooze.dev/pkg/gooze@v1.8.0
-	# The same settings as gomutants below: 4 workers (a GitHub runner's CPUs)
-	# and -short. --arid leaves out mutants only a test of a log line, a
-	# timeout or a flag default could kill. Exit code 3: under the threshold.
+	# Workers, test flags and the gate are in gooze.yaml. Exit code 3: under
+	# the threshold.
 	rc=0
-	"$out/gooze" run --no-update-check -p 4 --test-flags -short --arid \
-		--diff "$base" --threshold-total "$threshold" ./... || rc=$?
+	"$out/gooze" run --no-update-check --diff "$base" ./... || rc=$?
 	if [ -n "${GITHUB_ACTIONS:-}" ]; then
 		"$out/gooze" report view --no-update-check -o .gooze-reports/run --format github || true
 	fi
 	if [ "$rc" -eq 3 ]; then
-		echo "under ${threshold}%: write a test that fails on each survivor above" >&2
+		echo "under gooze.yaml's threshold: write a test that fails on each survivor above" >&2
 	fi
 	exit "$rc"
 fi
